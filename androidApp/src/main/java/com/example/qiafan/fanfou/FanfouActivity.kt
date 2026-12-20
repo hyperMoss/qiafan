@@ -1,6 +1,7 @@
 package com.example.qiafan.fanfou
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -15,6 +16,7 @@ import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -47,6 +49,7 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.example.qiafan.BuildConfig
@@ -133,6 +136,12 @@ class FanfouActivity : AppCompatActivity() {
     private val replyInFlight = mutableSetOf<String>()
     private val deleteInFlight = mutableSetOf<String>()
     private val followRequestInFlight = mutableSetOf<String>()
+    /** 写动态页登记的选图回调；离开该页时清空，避免把结果贴到别的页面上。 */
+    private var composePhotoPicked: ((Uri) -> Unit)? = null
+    // 系统选择器（ACTION_GET_CONTENT）自带读取授权，各版本都不需要存储权限。
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) composePhotoPicked?.invoke(uri)
+    }
 
     companion object {
         private const val STATUS_SENT = "sent"
@@ -283,6 +292,7 @@ class FanfouActivity : AppCompatActivity() {
         statusActionsSheet?.dismiss()
         statusImageDialog?.dismiss()
         pendingSave = null
+        composePhotoPicked = null
         generation++
         statusLoader = null
         currentUser = null
@@ -456,6 +466,7 @@ class FanfouActivity : AppCompatActivity() {
      */
     private fun shell(title: String, tabs: Boolean, header: View? = null, footer: View? = null) {
         generation++
+        composePhotoPicked = null
         timelineFooter = null
         timelineCards.clear()
         showingTabs = tabs
@@ -2773,7 +2784,10 @@ class FanfouActivity : AppCompatActivity() {
         body.addView(label(if (repostTarget == null) "记录此刻的想法" else "转发并说点什么", 24, ink, true).apply {
             typeface = Typeface.create("serif", Typeface.BOLD)
         })
-        body.addView(label(if (repostTarget == null) "公开发布到饭否" else "可在原文前添加自己的话，转发正文最多 140 字", 13, muted).apply { top(8) })
+        body.addView(label(
+            if (repostTarget == null) "公开发布到饭否，可附带一张图片" else "可在原文前添加自己的话，转发正文最多 140 字",
+            13, muted
+        ).apply { top(8) })
         val editor = EditText(this).apply {
             hint = "写点什么…"
             textSize = 17f
@@ -2788,27 +2802,100 @@ class FanfouActivity : AppCompatActivity() {
             background = null
         }
         body.addView(editor, LinearLayout.LayoutParams(-1, dp(260)))
+        // 饭否一条动态只有一张图，上传接口也没有转发参数：选图只出现在写动态时。
+        var photo: UploadPhoto? = null
+        var removePhoto: TextView? = null
+        lateinit var addPhoto: View
+        val photoSlot = box()
+        body.addView(photoSlot)
+        fun renderPhoto() {
+            val attached = photo
+            photoSlot.removeAllViews()
+            removePhoto = null
+            addPhoto.visibility = if (attached == null) View.VISIBLE else View.GONE
+            editor.hint = if (attached == null) "写点什么…" else "给图片配一句话，可不填"
+            if (attached == null) return
+            val card = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = rounded(subtle, 12)
+            }
+            photoSlot.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            card.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = rounded(border, 8)
+                clipToOutline = true
+                contentDescription = "已添加的图片"
+                PhotoUpload.preview(attached.bytes, dp(96))?.let { setImageBitmap(it) }
+            }, LinearLayout.LayoutParams(dp(72), dp(72)))
+            val info = box().apply { setPadding(dp(12), 0, 0, 0) }
+            card.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+            info.addView(label("已添加图片", 14, ink, true))
+            info.addView(label(photoSizeLabel(attached.size), 12, muted).apply { top(3) })
+            val remove = label("移除", 13, accent, true).apply {
+                gravity = Gravity.CENTER
+                minWidth = dp(48)
+                minHeight = dp(44)
+                contentDescription = "移除已添加的图片"
+                setOnClickListener {
+                    photo = null
+                    renderPhoto()
+                }
+            }
+            removePhoto = remove
+            card.addView(remove)
+        }
+        addPhoto = iconButton("image", "添加图片") {
+            // 选图期间可能已经切到别的页面，用 generation 记住是哪一页发起的。
+            val turn = generation
+            composePhotoPicked = { uri ->
+                attachPhoto(uri, turn) { ready ->
+                    photo = ready
+                    renderPhoto()
+                }
+            }
+            try {
+                pickPhoto.launch("image/*")
+            } catch (unavailable: ActivityNotFoundException) {
+                composePhotoPicked = null
+                toast("没有可用的图片选择器")
+            }
+        }
         body.addView(divider())
         val footer = row().apply { gravity = Gravity.CENTER_VERTICAL; top(18) }
         body.addView(footer)
         val counter = label("140 / 140", 13, muted).apply { typeface = Typeface.MONOSPACE }
         footer.addView(counter, LinearLayout.LayoutParams(0, -2, 1f))
+        if (repostTarget == null) footer.addView(addPhoto, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+            rightMargin = dp(6)
+        })
         val errorLabel = label("", 13, danger).apply { visibility = View.GONE; top(16) }
         val submitLabel = if (repostTarget == null) "发布" else "转发"
         lateinit var publishButton: TextView
         publishButton = action(submitLabel) {
             val text = editor.text.toString().trim()
-            if (text.isBlank()) return@action toast("请先写点内容")
+            val attached = if (repostTarget == null) photo else null
+            if (text.isBlank() && attached == null) return@action toast("请先写点内容或添加一张图片")
             if (text.length > 140) return@action toast("正文超过 140 字，请编辑后发送")
             publishButton.isEnabled = false
             editor.isEnabled = false
+            removePhoto?.isEnabled = false
             publishButton.text = "${submitLabel}中…"
             errorLabel.visibility = View.GONE
             val turn = generation
+            // 带图发布比纯文本慢得多，按约定用浮层提示进度。
+            if (attached != null) showFloatingLoading("正在上传图片…")
             runIo(
-                { if (repostTarget == null) api.publish(text) else api.repost(repostTarget, text) },
+                {
+                    when {
+                        attached != null -> api.publishWithPhoto(attached, text)
+                        repostTarget == null -> api.publish(text)
+                        else -> api.repost(repostTarget, text)
+                    }
+                },
                 {
                     if (turn != generation) return@runIo
+                    hideFloatingLoading()
                     toast("${submitLabel}成功")
                     homeItems = emptyList()
                     homeNextId = null
@@ -2818,8 +2905,10 @@ class FanfouActivity : AppCompatActivity() {
                 },
                 { error ->
                     if (turn != generation) return@runIo
+                    hideFloatingLoading()
                     publishButton.isEnabled = true
                     editor.isEnabled = true
+                    removePhoto?.isEnabled = true
                     publishButton.text = submitLabel
                     errorLabel.text = "${submitLabel}失败：" + safeMessage(error)
                     errorLabel.visibility = View.VISIBLE
@@ -2843,6 +2932,35 @@ class FanfouActivity : AppCompatActivity() {
             editor.setSelection(0)
         }
     }
+
+    /** 读取并处理选中的图片；只有发起选图的那一页还在时才回调 [attached]。 */
+    private fun attachPhoto(uri: Uri, turn: Int, attached: (UploadPhoto) -> Unit) {
+        showFloatingLoading("正在处理图片…")
+        runIo(
+            {
+                PhotoUpload.prepare {
+                    try {
+                        contentResolver.openInputStream(uri) ?: error("无法读取这张图片")
+                    } catch (denied: Exception) {
+                        throw IllegalStateException("无法读取这张图片，请重新选择", denied)
+                    }
+                }
+            },
+            { ready ->
+                if (turn != generation) return@runIo
+                hideFloatingLoading()
+                attached(ready)
+            },
+            { error ->
+                if (turn != generation) return@runIo
+                hideFloatingLoading()
+                toast("添加图片失败：" + safeMessage(error))
+            }
+        )
+    }
+
+    private fun photoSizeLabel(size: Int): String =
+        if (size < 1024 * 1024) "${(size + 1023) / 1024} KB" else String.format(Locale.US, "%.1f MB", size / 1048576.0)
 
     private fun showHistory() {
         enterPage { showHistory() }
@@ -3563,6 +3681,15 @@ class FanfouActivity : AppCompatActivity() {
                 "search" -> {
                     canvas.drawCircle(10.5f, 10.5f, 7f, pen)
                     canvas.drawLine(16f, 16f, 22f, 22f, pen)
+                }
+                "image" -> {
+                    canvas.drawRoundRect(2.5f, 4.5f, 21.5f, 19.5f, 2.5f, 2.5f, pen)
+                    canvas.drawCircle(8.5f, 9.5f, 1.7f, pen)
+                    val mountains = Path().apply {
+                        moveTo(5f, 17f); lineTo(10.5f, 11.5f); lineTo(14f, 15f)
+                        moveTo(12f, 13.5f); lineTo(15f, 10.5f); lineTo(19f, 14.5f)
+                    }
+                    canvas.drawPath(mountains, pen)
                 }
                 "save" -> {
                     canvas.drawLine(12f, 3f, 12f, 16f, pen)

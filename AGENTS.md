@@ -38,6 +38,7 @@
 | 通知 | `GET /account/notification` 只返回未读数；提及列表用 `GET /statuses/mentions`，私信用 `GET /direct_messages/inbox`，关注请求用 `GET /friendships/requests`。 |
 | 热门 | `GET /trends/list` 返回话题及查询词；再用搜索接口取得对应微博。 |
 | 收藏与快转 | `POST /favorites/create/:id`、`POST /favorites/destroy/:id`；`POST /statuses/update` 的 `repost_status_id` 用于转发，`status` 文本仍按文档限制处理。 |
+| 发图 | `POST /photos/upload.json`，`multipart/form-data`：`photo` 为图片文件，`status` 为正文（可空）；一条动态一张图，接口没有转发参数。签名按 nofan / fanfou-sdk 的做法只签 oauth 参数、不签表单字段，其它接口照旧签表单。文档未声明大小与格式上限，客户端按 5MB、长边 2048 像素控制。 |
 | 删除动态 | `POST /statuses/destroy`，表单参数为 `id`；客户端仅对当前账号的动态展示入口，服务端权限是最终判定。 |
 | 评论（写） | `POST /statuses/update` 的 `in_reply_to_status_id` 与 `in_reply_to_user_id` 使用真实动态和用户 ID。按用户要求，正文带 `@对方昵称 ` 前缀（缺少昵称时使用账号 ID），前缀计入 140 字上限。此前账号 ID 前缀有联调依据；昵称前缀的线上回复关系须重新验收，检查返回的 `in_reply_to_*`。 |
 | 评论（读） | 无 comments 端点。替代方案：`GET /statuses/context_timeline?id=` 取上下文后按 `in_reply_to_status_id == 目标id` 过滤。只能拿到可见范围内（好友与未设隐私用户）的回复，过滤不到就是没有，不补齐。 |

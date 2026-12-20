@@ -333,6 +333,21 @@ internal class FanfouApi(
     }
 
     /**
+     * 发带图的动态，按文档声明走 `POST /photos/upload.json`：图片放在 multipart 的 `photo` 字段，
+     * 正文放 `status`（没有文字时为空）。一条动态只有一张图，这个接口也没有转发参数。
+     *
+     * 签名与 nofan / fanfou-sdk 保持一致：上传接口只签 oauth 参数，不签表单字段。
+     */
+    fun publishWithPhoto(photo: UploadPhoto, text: String): FanfouStatus {
+        require(photo.size in 1..PhotoUpload.MAX_BYTES) { "图片为空或超过 5MB" }
+        require(text.length <= 140) { "动态正文超过 140 字" }
+        return statusFrom(JSONObject(request(
+            "POST", apiBase + "/photos/upload.json", mapOf("status" to text), credentials(),
+            includeFormInSignature = false, upload = photo
+        )))
+    }
+
+    /**
      * 回复一条动态。走文档声明的 `in_reply_to_status_id` / `in_reply_to_user_id`，
      * 与普通发布同属 `POST /statuses/update`。
      *
@@ -394,7 +409,8 @@ internal class FanfouApi(
         params: Map<String, String>,
         account: FanfouCredentials,
         extraOAuth: Map<String, String> = emptyMap(),
-        includeFormInSignature: Boolean = true
+        includeFormInSignature: Boolean = true,
+        upload: UploadPhoto? = null
     ): String {
         require(endpoint.startsWith("https://"))
         require(account.consumerKey.isNotBlank() && account.consumerSecret.isNotBlank())
@@ -407,12 +423,7 @@ internal class FanfouApi(
         )
         if (account.token.isNotBlank()) oauth["oauth_token"] = account.token
         oauth.putAll(extraOAuth)
-        val signatureParams = (oauth.toList() + if (includeFormInSignature) params.toList() else emptyList())
-            .map { encode(it.first) + "=" + encode(it.second) }
-            .sorted()
-            .joinToString("&")
-        val signingEndpoint = "http://" + endpoint.removePrefix("https://")
-        val base = method + "&" + encode(signingEndpoint) + "&" + encode(signatureParams)
+        val base = signatureBase(method, endpoint, oauth, params, includeFormInSignature)
         val key = encode(account.consumerSecret) + "&" + encode(account.tokenSecret)
         val mac = Mac.getInstance("HmacSHA1")
         mac.init(SecretKeySpec(key.toByteArray(Charsets.UTF_8), "HmacSHA1"))
@@ -426,7 +437,8 @@ internal class FanfouApi(
         connection.instanceFollowRedirects = false
         connection.requestMethod = method
         connection.connectTimeout = 12000
-        connection.readTimeout = 15000
+        // 图片上传的体积远大于表单，要多留时间传完并等服务端处理。
+        connection.readTimeout = if (upload != null) 60000 else 15000
         connection.setRequestProperty("Accept", "application/json")
         connection.setRequestProperty(
             "Authorization",
@@ -436,8 +448,16 @@ internal class FanfouApi(
         )
         if (method == "POST") {
             connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
-            connection.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
+            if (upload == null) {
+                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+                connection.outputStream.use { it.write(form.toByteArray(Charsets.UTF_8)) }
+            } else {
+                val boundary = "----QiafanFormBoundary" + UUID.randomUUID().toString().replace("-", "")
+                val multipart = PhotoUpload.multipartBody(boundary, params, upload)
+                connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                connection.setFixedLengthStreamingMode(multipart.size)
+                connection.outputStream.use { it.write(multipart) }
+            }
         }
         try {
             val code = connection.responseCode
@@ -566,6 +586,24 @@ internal class FanfouApi(
     companion object {
         fun plain(value: String): String =
             Html.fromHtml(value).toString().trim()
+
+        /**
+         * OAuth 1.0a 签名基串。签名地址按 nofan 兼容方式使用 HTTP；[includeForm] 为 false 时只签
+         * oauth 参数，xAuth 换令牌和图片上传走这条路径。
+         */
+        fun signatureBase(
+            method: String,
+            endpoint: String,
+            oauth: Map<String, String>,
+            params: Map<String, String>,
+            includeForm: Boolean
+        ): String {
+            val signed = (oauth.toList() + if (includeForm) params.toList() else emptyList())
+                .map { encode(it.first) + "=" + encode(it.second) }
+                .sorted()
+                .joinToString("&")
+            return method + "&" + encode("http://" + endpoint.removePrefix("https://")) + "&" + encode(signed)
+        }
 
         private fun checkedMediaUrl(value: String?): String? {
             val secured = secureMediaUrl(value)
