@@ -18,6 +18,8 @@
 
 ## 编译与安装
 
+- 2026-12-20：发图功能推送前，用本机 Gradle 缓存中的 Kotlin 2.1.21 编译器对 `fanfou` 包与 `PhotoUploadTest` 做了独立类型检查（android.jar 34 及 AndroidX、Glide 的依赖类，`BuildConfig` 与 `R` 为替身），主代码与测试零错误；签名基串和 multipart 表单用编译产物实际执行，与测试期望一致。这只是编译器检查，不是 Gradle 构建，不替代云端编译、单元测试和设备验收。
+
 - 2026-10-26：转发链展示改动在本机 `:androidApp:assembleDebug`、`:androidApp:assembleRelease` 和 `:androidApp:testDebugUnitTest`（71 项用例，0 失败）全部通过，既有弃用及 D8 Kotlin 元数据警告仍在。Debug `1.0.10-dev`（versionCode 1000010）安装到 `23127PN0CC` 后启动无崩溃，真实关注流中的多层转发按 `转自 @昵称` 加分隔线逐层显示；同一改动的分享图在三种样式下生成于 `androidApp/build/reports/content-block-shares/chain-*.png`，原图只绘制一次。随后手机无线调试断开，未再补做详情页与点击路径的设备复核。推送到 `master` 后的 Android CI（run 40220257505）Debug 与未签名 Release 编译均通过，仅有既有的 Node.js 20 Action 弃用提示。
 - 2026-10-13：受保护主页修复后，`:androidApp:assembleDebug :androidApp:assembleDebugAndroidTest --offline --no-daemon` 通过，设备检查通过 13 项。最终 `installDebug` 的模拟器属性查询超时，改用 `adb install -r` 成功覆盖安装主应用和测试 APK；既有弃用及 D8 警告仍在。
 - 2026-10-13：`:androidApp:installDebug --offline --no-daemon` 编译并覆盖安装到 MuMu Android 12。`:androidApp:assembleDebugAndroidTest` 通过，原生解析测试通过六项用例，覆盖转义搜索高亮、网址连续性、链接偏移和非搜索正文边界。构建仍有既有的弃用及 D8 Kotlin 元数据警告。
