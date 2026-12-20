@@ -18,7 +18,9 @@
 
 ## 编译与安装
 
-- 2026-12-20：发图功能推送前，用本机 Gradle 缓存中的 Kotlin 2.1.21 编译器对 `fanfou` 包与 `PhotoUploadTest` 做了独立类型检查（android.jar 34 及 AndroidX、Glide 的依赖类，`BuildConfig` 与 `R` 为替身），主代码与测试零错误；签名基串和 multipart 表单用编译产物实际执行，与测试期望一致。这只是编译器检查，不是 Gradle 构建，不替代云端编译、单元测试和设备验收。
+- 2026-12-20：发图功能（`cf726bd`）推送 `dev` 后，[Android Dev APK](https://github.com/hyperMoss/qiafan/actions/runs/50635151214)（attempt 1）成功：`assembleCi` 编译通过，单元测试通过，其中新增的 `PhotoUploadTest` 共 12 项，覆盖上传签名基串、multipart 表单、GIF 原样与超限、不可读文件、长边缩放、EXIF 方向、透明 PNG，以及写动态页的选图入口、预览与移除、转发页无配图、离开页面清理选图回调。产物 `qiafan-ci-50635151214-1` 的 ZIP 摘要与 GitHub 记录一致；APK SHA-256 `2f082db7be11f160af3117cb7e821f110435ad6e8c04e0c22a3cd62e5aa432b7` 与构建侧清单一致，包名 `com.example.qiafan.ci`、版本 `1.0.11-ci`（versionCode 1000011）、debuggable，签名证书 `78387542e392aae1ac2291e0a2abe8d1732b4a02db13945a0a357f213e2d5410` 与固定的 CI 测试证书一致。
+- 2026-12-20：上述 APK **未安装到设备**。本机当时没有已连接的 Android 设备，也没有标准 AVD 和系统镜像；MuMu 启动器启动后没有窗口，`mumutool` 与其本地接口对所有请求都返回 `invalidLaunch`（42005），设备无法启动。因此发图入口的真实触控、系统选择器往返、加载浮层和失败恢复都没有做设备验收。
+- 2026-12-20：推送前用本机 Gradle 缓存中的 Kotlin 2.1.21 编译器对 `fanfou` 包与 `PhotoUploadTest` 做过独立类型检查（android.jar 34 及 AndroidX、Glide 的依赖类，`BuildConfig` 与 `R` 为替身），零错误；签名基串和 multipart 表单用编译产物实际执行，与测试期望一致。这只是编译器检查，不是 Gradle 构建。
 
 - 2026-10-26：转发链展示改动在本机 `:androidApp:assembleDebug`、`:androidApp:assembleRelease` 和 `:androidApp:testDebugUnitTest`（71 项用例，0 失败）全部通过，既有弃用及 D8 Kotlin 元数据警告仍在。Debug `1.0.10-dev`（versionCode 1000010）安装到 `23127PN0CC` 后启动无崩溃，真实关注流中的多层转发按 `转自 @昵称` 加分隔线逐层显示；同一改动的分享图在三种样式下生成于 `androidApp/build/reports/content-block-shares/chain-*.png`，原图只绘制一次。随后手机无线调试断开，未再补做详情页与点击路径的设备复核。推送到 `master` 后的 Android CI（run 40220257505）Debug 与未签名 Release 编译均通过，仅有既有的 Node.js 20 Action 弃用提示。
 - 2026-10-13：受保护主页修复后，`:androidApp:assembleDebug :androidApp:assembleDebugAndroidTest --offline --no-daemon` 通过，设备检查通过 13 项。最终 `installDebug` 的模拟器属性查询超时，改用 `adb install -r` 成功覆盖安装主应用和测试 APK；既有弃用及 D8 警告仍在。
@@ -30,6 +32,7 @@
 
 ## 真实饭否联调
 
+- 2026-12-20：发图（`POST /photos/upload.json`）**未做线上联调**。multipart 结构、可为空的 `status` 字段和只签 oauth 参数的做法来自饭否文档与 nofan、fanfou-sdk 的实现，没有用获授权账号确认服务端当前是否接受；图片大小与格式上限文档未声明，客户端按 5MB、长边 2048 像素控制。
 - 2026-10-13：设备已有会话读取 HTML 格式正文，`@LeeMay` 的真实主页链接指向 `miao.l`；`users/show` 返回昵称 LeeMay、头像、14 字签名、`protected=true`、`following=false`。请求申请关注后，服务端返回“已向 LeeMay 发出关注请求，请等待确认。”，客户端将这条明确的待确认响应识别为申请状态；其他错误仍显示失败。未把等待通过当作已关注。
 - 2026-10-13：设备已有会话读取 `http` 搜索结果，关键词加粗且网页地址保持完整；打开真实动态后，正文网页链接和 `@砂音色` 主页跳转通过。未发布、转发或删除动态。
 - 2026-10-08：通过设备已有会话读取真实提及并打开用户主页；本轮没有发送转发，转发写入服务端及超长草稿编辑流程尚未设备验收。
